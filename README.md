@@ -37,7 +37,7 @@ linux-router-lpm/
 │   ├── base.py              # Route dataclass, CIDR utilities, CSV & Linux kernel loaders
 │   ├── linear_search.py     # O(N) Linear Search LPM implementation
 │   └── binary_trie.py       # O(W) Binary Trie LPM implementation
-├── test/
+├── tests/
 │   ├── test_lpm.py          # Unit tests (edge cases + Linear vs. Trie cross-validation)
 │   └── verify.py            # Verify LPM output against Linux `ip route get fibmatch`
 ├── benchmark.py             # Lookup latency benchmark and scaling comparison
@@ -103,7 +103,7 @@ sudo ip netns exec r1 cat /proc/net/fib_triestat
 No `sudo` or Linux namespaces required:
 
 ```bash
-python3 -m unittest test/test_lpm.py -v
+python3 -m unittest tests/test_lpm.py -v
 ```
 
 ### 5. Verify Against Linux Kernel (`ip route get`)
@@ -111,13 +111,13 @@ python3 -m unittest test/test_lpm.py -v
 Batch verification on 500 sampled destination IPs:
 
 ```bash
-sudo python3 test/verify.py --netns r1 -n 500
+sudo python3 tests/verify.py --netns r1 -n 500
 ```
 
 Single-IP interactive demo mode:
 
 ```bash
-sudo python3 test/verify.py --netns r1 --ip 20.10.5.1
+sudo python3 tests/verify.py --netns r1 --ip 20.10.5.1
 ```
 
 ### 6. Run Speed Benchmark

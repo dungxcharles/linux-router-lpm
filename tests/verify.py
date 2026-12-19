@@ -13,25 +13,38 @@ if str(ROOT) not in sys.path:
 
 from lpm import BinaryTrieLPM, LinearLPM, Route, parse_cidr
 
+SKIP_ROUTE_TYPES = {"local", "broadcast", "anycast", "multicast"}
+
 def linux_route_lookup(ip_str: str, netns: str | None) -> tuple[Route | None, str]:
     cmd = ["ip", "-j", "-4", "route", "get", "fibmatch", ip_str]
     if netns:
         cmd = ["ip", "netns", "exec", netns, *cmd]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
-        return None, proc.stderr.strip()
+        stderr = proc.stderr.strip()
+        lower_err = stderr.lower()
+        if "network is unreachable" in lower_err or "no route to host" in lower_err:
+            return None, "no_route"
+        raise RuntimeError(
+            f"Command `{' '.join(cmd)}` failed: {stderr or f'exit code {proc.returncode}'}"
+        )
     entries = json.loads(proc.stdout)
     if not entries:
-        return None, ""
+        return None, "no_route"
     item = entries[0]
-    if item.get("type") == "local":
-        return None, "local"
-    net_int, _, plen = parse_cidr(item["dst"])
+    route_type = item.get("type", "")
+    if route_type in SKIP_ROUTE_TYPES:
+        return None, f"skip:{route_type}"
+    dst = item.get("dst")
+    dev = item.get("dev", "")
+    if not dst or not dev:
+        return None, f"skip:{route_type or 'special'}"
+    net_int, _, plen = parse_cidr(dst)
     norm_prefix = f"{ipaddress.IPv4Address(net_int)}/{plen}"
     return Route(
         prefix=norm_prefix,
         next_hop=item.get("gateway", ""),
-        interface=item.get("dev", ""),
+        interface=dev,
     ), ""
 
 def sample_test_ips(csv_path: Path | None, count: int, seed: int) -> list[str]:
@@ -67,9 +80,13 @@ def verify_single_ip(ip_str: str, trie: BinaryTrieLPM, linear: LinearLPM, netns:
     print(f"Destination IP : {ip_str}")
     print(f"Binary Trie    : {format_route(trie_res)}")
     print(f"Linear Search  : {format_route(linear_res)}")
-    print(f"Linux Kernel   : {format_route(linux_res)}" + (f" ({note})" if note else ""))
-    if note == "local":
-        print("Result         : SKIPPED (router local interface IP)")
+    note_label = ""
+    if note.startswith("skip:"):
+        note_label = f" ({note.split(':', 1)[1]})"
+    print(f"Linux Kernel   : {format_route(linux_res)}{note_label}")
+    if note.startswith("skip:"):
+        reason = note.split(":", 1)[1]
+        print(f"Result         : SKIPPED ({reason} route)")
         return 0
     matched = (trie_res == linux_res) and (linear_res == linux_res)
     print(f"Result         : {'MATCH - PASSED' if matched else 'MISMATCH - FAILED'}")
@@ -100,23 +117,27 @@ def main() -> None:
     test_ips = sample_test_ips(args.csv, args.count, args.seed)
     passed = 0
     skipped = 0
-    mismatches: list[tuple[str, Route | None, Route | None]] = []
+    mismatches: list[tuple[str, Route | None, Route | None, Route | None]] = []
     for ip_str in test_ips:
         trie_res = trie.lookup_str(ip_str)
+        linear_res = linear.lookup_str(ip_str)
         linux_res, note = linux_route_lookup(ip_str, args.netns)
-        if note == "local":
+        if note.startswith("skip:"):
             skipped += 1
             continue
-        if trie_res == linux_res:
+        if trie_res == linux_res and linear_res == linux_res:
             passed += 1
         else:
-            mismatches.append((ip_str, trie_res, linux_res))
+            mismatches.append((ip_str, trie_res, linear_res, linux_res))
     checked = len(test_ips) - skipped
-    print(f"Verified {checked} IPs (skipped {skipped} local): {passed}/{checked} MATCHED")
+    print(f"Verified {checked} IPs (skipped {skipped} special): {passed}/{checked} MATCHED")
     if mismatches:
         print("First mismatches:")
-        for ip_str, t_res, l_res in mismatches[:10]:
-            print(f"  {ip_str} | Trie: {format_route(t_res)} | Linux: {format_route(l_res)}")
+        for ip_str, t_res, lin_res, l_res in mismatches[:10]:
+            print(
+                f"  {ip_str} | Trie: {format_route(t_res)} | "
+                f"Linear: {format_route(lin_res)} | Linux: {format_route(l_res)}"
+            )
         sys.exit(1)
 
 if __name__ == "__main__":

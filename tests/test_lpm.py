@@ -1,13 +1,17 @@
+import json
 from pathlib import Path
 import random
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lpm import BinaryTrieLPM, LinearLPM, Route, ip_to_int, parse_cidr
+from tests.verify import linux_route_lookup
 
 class TestLPMAlgorithms(unittest.TestCase):
     def _tables(self) -> list[tuple[str, LinearLPM | BinaryTrieLPM]]:
@@ -75,14 +79,16 @@ class TestLPMAlgorithms(unittest.TestCase):
                     self.assertIsNotNone(matched)
                     self.assertEqual(matched.prefix, expected)
 
-    def test_trie_overwrite_preserves_count(self) -> None:
-        trie = BinaryTrieLPM()
-        trie.insert("20.1.0.0/16", Route("20.1.0.0/16", "10.0.2.2", "eth0"))
-        trie.insert("20.1.0.0/16", Route("20.1.0.0/16", "10.0.2.9", "eth1"))
-        self.assertEqual(len(trie), 1)
-        matched = trie.lookup_str("20.1.5.5")
-        self.assertIsNotNone(matched)
-        self.assertEqual(matched.next_hop, "10.0.2.9")
+    def test_overwrite_preserves_count(self) -> None:
+        for name, table in self._tables():
+            with self.subTest(impl=name):
+                table.insert("20.1.0.0/16", Route("20.1.0.0/16", "10.0.2.2", "eth0"))
+                table.insert("20.1.0.0/16", Route("20.1.0.0/16", "10.0.2.9", "eth1"))
+                self.assertEqual(len(table), 1)
+                matched = table.lookup_str("20.1.5.5")
+                self.assertIsNotNone(matched)
+                self.assertEqual(matched.next_hop, "10.0.2.9")
+                self.assertEqual(matched.interface, "eth1")
 
     def test_cross_validate_on_routes_csv(self) -> None:
         csv_path = ROOT / "data" / "routes.csv"
@@ -104,6 +110,52 @@ class TestLPMAlgorithms(unittest.TestCase):
             sample_ips.append((rng.randint(20, 99) << 24) | rng.randint(0, 0xFFFFFF))
         for ip_int in sample_ips:
             self.assertEqual(trie.lookup(ip_int), linear.lookup(ip_int))
+
+class TestVerifyLinuxLookup(unittest.TestCase):
+    def _mock_proc(self, returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=["ip"], returncode=returncode, stdout=stdout, stderr=stderr)
+
+    def test_unicast_default_and_host_routes(self) -> None:
+        cases = [
+            (
+                [{"dst": "20.10.5.0/24", "gateway": "10.0.2.2", "dev": "veth-r1-r2"}],
+                Route("20.10.5.0/24", "10.0.2.2", "veth-r1-r2"),
+            ),
+            (
+                [{"dst": "default", "gateway": "10.0.2.2", "dev": "veth-r1-r2"}],
+                Route("0.0.0.0/0", "10.0.2.2", "veth-r1-r2"),
+            ),
+            (
+                [{"dst": "55.35.139.29", "gateway": "10.0.2.2", "dev": "veth-r1-r2"}],
+                Route("55.35.139.29/32", "10.0.2.2", "veth-r1-r2"),
+            ),
+        ]
+        for payload, expected in cases:
+            with patch("tests.verify.subprocess.run", return_value=self._mock_proc(stdout=json.dumps(payload))):
+                route, note = linux_route_lookup("20.10.5.1", "r1")
+                self.assertEqual(route, expected)
+                self.assertEqual(note, "")
+
+    def test_skip_local_and_broadcast_routes(self) -> None:
+        for rtype, dst in (("local", "10.0.1.1"), ("broadcast", "10.0.1.255")):
+            payload = [{"type": rtype, "dst": dst, "dev": "veth-r1-h1"}]
+            with patch("tests.verify.subprocess.run", return_value=self._mock_proc(stdout=json.dumps(payload))):
+                route, note = linux_route_lookup(dst, "r1")
+                self.assertIsNone(route)
+                self.assertEqual(note, f"skip:{rtype}")
+
+    def test_unreachable_returns_no_route(self) -> None:
+        proc = self._mock_proc(returncode=2, stderr="RTNETLINK answers: Network is unreachable\n")
+        with patch("tests.verify.subprocess.run", return_value=proc):
+            route, note = linux_route_lookup("8.8.8.8", "r1")
+            self.assertIsNone(route)
+            self.assertEqual(note, "no_route")
+
+    def test_command_error_raises_runtime_error(self) -> None:
+        proc = self._mock_proc(returncode=1, stderr='Cannot open network namespace "r1": Permission denied\n')
+        with patch("tests.verify.subprocess.run", return_value=proc):
+            with self.assertRaises(RuntimeError):
+                linux_route_lookup("20.10.5.1", "r1")
 
 if __name__ == "__main__":
     unittest.main()
