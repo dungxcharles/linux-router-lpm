@@ -1,0 +1,1 @@
+[{"dst":"10.0.0.0/30","dev":"eth1","protocol":"kernel","scope":"link","prefsrc":"10.0.0.1","flags":[]},{"dst":"192.168.1.0/24","dev":"eth0","protocol":"kernel","scope":"link","prefsrc":"192.168.1.1","flags":[]},{"dst":"192.168.2.0/24","gateway":"10.0.0.2","dev":"eth1","flags":[]}]

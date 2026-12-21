@@ -1,0 +1,14 @@
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Auto-generated iproute2 batch files (reproducible via `python3 network/prepare_routes.py`)
+data/*_add.batch
+data/*_del.batch
+
+# Editor and OS temporary files
+*.tmp
+*.swp
+.DS_Store
