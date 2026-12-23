@@ -1,0 +1,119 @@
+ip netns list
+ip -br link show
+ip -br addr show
+ip route show
+sysctl net.ipv4.ip_forward
+
+
+###################
+
+ip netns list
+sudo ip netns add lrp-h1
+sudo ip netns add lrp-r1
+sudo ip netns add lrp-r2
+sudo ip netns add lrp-h2
+ip netns list
+
+#######################
+
+ip -br link show | grep lrp-veth || echo "No duplicate name"
+sudo ip link add lrp-veth-h1 type veth peer name lrp-veth-r1a
+sudo ip link add lrp-veth-r1b type veth peer name lrp-veth-r2a
+sudo ip link add lrp-veth-r2b type veth peer name lrp-veth-h2
+ip -br link show | grep lrp-veth
+
+
+sudo ip link set lrp-veth-h1 netns lrp-h1
+sudo ip link set lrp-veth-r1a netns lrp-r1
+sudo ip link set lrp-veth-r1b netns lrp-r1
+sudo ip link set lrp-veth-r2a netns lrp-r2
+sudo ip link set lrp-veth-r2b netns lrp-r2
+sudo ip link set lrp-veth-h2 netns lrp-h2
+ip -br link show | grep lrp-veth || echo "Host sach se"
+sudo ip netns exec lrp-h1 ip -br link show
+sudo ip netns exec lrp-r1 ip -br link show
+sudo ip netns exec lrp-r2 ip -br link show
+sudo ip netns exec lrp-h2 ip -br link show
+
+
+sudo ip netns exec lrp-h1 ip link set dev lrp-veth-h1 name eth0
+sudo ip netns exec lrp-r1 ip link set dev lrp-veth-r1a name eth0
+sudo ip netns exec lrp-r1 ip link set dev lrp-veth-r1b name eth1
+sudo ip netns exec lrp-r2 ip link set dev lrp-veth-r2a name eth0
+sudo ip netns exec lrp-r2 ip link set dev lrp-veth-r2b name eth1
+sudo ip netns exec lrp-h2 ip link set dev lrp-veth-h2 name eth0
+sudo ip netns exec lrp-h1 ip -br link show
+sudo ip netns exec lrp-r1 ip -br link show
+sudo ip netns exec lrp-r2 ip -br link show
+sudo ip netns exec lrp-h2 ip -br link show
+
+############################
+
+
+sudo ip netns exec lrp-h1 ip link set dev lo up
+sudo ip netns exec lrp-r1 ip link set dev lo up
+sudo ip netns exec lrp-r2 ip link set dev lo up
+sudo ip netns exec lrp-h2 ip link set dev lo up
+
+
+sudo ip netns exec lrp-h1 ip addr add 192.168.1.2/24 dev eth0
+sudo ip netns exec lrp-r1 ip addr add 192.168.1.1/24 dev eth0
+sudo ip netns exec lrp-r1 ip addr add 10.0.0.1/30 dev eth1
+sudo ip netns exec lrp-r2 ip addr add 10.0.0.2/30 dev eth0
+sudo ip netns exec lrp-r2 ip addr add 192.168.2.1/24 dev eth1
+sudo ip netns exec lrp-h2 ip addr add 192.168.2.2/24 dev eth0
+
+
+sudo ip netns exec lrp-h1 ip link set dev eth0 up
+sudo ip netns exec lrp-r1 ip link set dev eth0 up
+sudo ip netns exec lrp-r1 ip link set dev eth1 up
+sudo ip netns exec lrp-r2 ip link set dev eth0 up
+sudo ip netns exec lrp-r2 ip link set dev eth1 up
+sudo ip netns exec lrp-h2 ip link set dev eth0 up
+
+
+#################################
+
+sudo ip netns exec lrp-h1 ping -c 3 192.168.1.1
+sudo ip netns exec lrp-r1 ping -c 3 192.168.1.2
+sudo ip netns exec lrp-r1 ping -c 3 10.0.0.2
+sudo ip netns exec lrp-r2 ping -c 3 10.0.0.1
+sudo ip netns exec lrp-r2 ping -c 3 192.168.2.2
+sudo ip netns exec lrp-h2 ping -c 3 192.168.2.1
+sudo ip netns exec lrp-h1 ip neigh show
+
+
+sudo ip netns exec lrp-h1 ip route add default via 192.168.1.1 dev eth0
+sudo ip netns exec lrp-h2 ip route add default via 192.168.2.1 dev eth0
+sudo ip netns exec lrp-h1 ip route show
+sudo ip netns exec lrp-h2 ip route show
+
+
+sudo ip netns exec lrp-r1 ip route add 192.168.2.0/24 via 10.0.0.2 dev eth1
+sudo ip netns exec lrp-r2 ip route add 192.168.1.0/24 via 10.0.0.1 dev eth0
+sudo ip netns exec lrp-r1 ip route show
+sudo ip netns exec lrp-r2 ip route show
+
+
+sudo ip netns exec lrp-r1 sysctl -w net.ipv4.ip_forward=1
+sudo ip netns exec lrp-r2 sysctl -w net.ipv4.ip_forward=1
+
+
+
+sudo ip netns exec lrp-h1 ip route show
+sudo ip netns exec lrp-r1 ip route show
+sudo ip netns exec lrp-r2 ip route show
+sudo ip netns exec lrp-h2 ip route show
+ip route show
+
+sudo ip netns exec lrp-h1 ip route get 192.168.2.2
+sudo ip netns exec lrp-r1 ip route get 192.168.2.2
+sudo ip netns exec lrp-r2 ip route get 192.168.2.2
+sudo ip netns exec lrp-h2 ip route get 192.168.1.2
+sudo ip netns exec lrp-r2 ip route get 192.168.1.2
+sudo ip netns exec lrp-r1 ip route get 192.168.1.2
+
+
+
+sudo ip netns exec lrp-h1 traceroute -n 192.168.2.2
+sudo ip netns exec lrp-h2 traceroute -n 192.168.1.2

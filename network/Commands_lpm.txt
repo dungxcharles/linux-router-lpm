@@ -1,0 +1,17 @@
+sudo ip netns exec lrp-r1 ip -4 route show proto 100 | wc -l
+sudo ip netns exec lrp-r1 ip -4 route show > data/lrp_r1_routes_before.txt
+sudo ip netns exec lrp-r1 ip -j -4 route show > data/lrp_r1_routes_before.json
+
+
+
+time sudo ip netns exec lrp-r1 ip -batch data/routes_lrp_r1_add.batch
+
+
+
+
+sudo ip netns exec lrp-r1 cat /proc/net/fib_triestat
+
+
+
+sudo python3 tests/verify.py --netns lrp-r1 --csv data/routes_lrp_r1.csv -n 500
+

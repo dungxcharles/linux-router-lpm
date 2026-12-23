@@ -1,0 +1,89 @@
+
+--Initial Setup
+
+sudo bash network/setup.sh
+
+sudo bash network/test_connectivity.sh
+
+sudo bash network/load_routes.sh
+
+sudo bash network/test_connectivity.sh
+
+--Verification
+
+# 1. Hiển thị 4 network namespaces & địa chỉ IP
+ip netns list
+sudo ip netns exec lrp-h1 ip -br addr show
+sudo ip netns exec lrp-r1 ip -br addr show
+sudo ip netns exec lrp-r2 ip -br addr show
+sudo ip netns exec lrp-h2 ip -br addr show
+
+# 2. Hiển thị routes
+sudo ip netns exec lrp-h1 ip route show
+sudo ip netns exec lrp-r1 ip -4 route show proto kernel # Neighbor
+sudo ip netns exec lrp-r1 ip -4 route show proto boot # Far-away
+sudo ip netns exec lrp-r2 ip route show
+sudo ip netns exec lrp-h2 ip route show
+
+
+# 1. Trạng thái IPv4 forwarding (routers = 1, hosts = 0)
+sudo ip netns exec lrp-r1 sysctl net.ipv4.ip_forward
+sudo ip netns exec lrp-r2 sysctl net.ipv4.ip_forward
+sudo ip netns exec lrp-h1 sysctl net.ipv4.ip_forward
+sudo ip netns exec lrp-h2 sysctl net.ipv4.ip_forward
+
+
+ip netns list
+sudo ip netns exec lrp-r1 ip -4 route show | wc -l          # Kỳ vọng: 10003
+sudo ip netns exec lrp-r1 ip -4 route show proto 100 | wc -l # Kỳ vọng: 10000
+
+# 2. Ping 2 chiều
+sudo ip netns exec lrp-h1 ping -c 3 192.168.2.2
+sudo ip netns exec lrp-h2 ping -c 3 192.168.1.2
+
+# 3. Traceroute 2 chiều
+sudo ip netns exec lrp-h1 traceroute -n 192.168.2.2
+sudo ip netns exec lrp-h2 traceroute -n 192.168.1.2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Xem thống kê cấu trúc LPC-trie thực tế bên trong Linux kernel
+sudo ip netns exec lrp-r1 cat /proc/net/fib_triestat | head -n 12
+
+# Minh họa ip route get fibmatch
+
+
+for ip in 20.1.1.1 20.36.128.0 20.36.80.1 20.36.89.128 20.36.89.48 20.36.89.52 192.168.2.2 105.1.1.1; do
+    echo -n "[$ip] -> "
+    sudo ip netns exec lrp-r1 ip -4 route get fibmatch "$ip" 2>&1 || true
+done
+
+# 4. Đối chiếu tự động Binary Trie & Linear Search với Linux kernel
+
+
+
+# Test với 1 địa chỉ
+sudo python3 tests/verify.py --netns lrp-r1 --ip 20.36.89.52
+# Test với 500 địa chỉ
+sudo python3 tests/verify.py --netns lrp-r1 --csv data/routes_lrp_r1.csv -n 500
+
+
+
+
+# 2. Chạy benchmark thực tế
+python3 benchmark.py --csv data/routes_lrp_r1.csv -q 5000 --sizes "1000,2500,5000,7500,10000" --trie-repeats 10 -s 42
